@@ -1,0 +1,11 @@
+{"kind":"header","schema":1,"market":"Binance USD-M BTCUSDT","source":"synthetic"}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":94,"u":98,"pu":93,"b":[["999","2"]],"a":[]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":99,"u":100,"pu":98,"b":[["100","1.25000001"]],"a":[]}}
+{"kind":"snapshot","payload":{"lastUpdateId":100,"bids":[["100.0","2"],["99","3"]],"asks":[["101","4"],["102","5"]]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":99,"u":100,"pu":98,"b":[["100","999"]],"a":[]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":101,"u":103,"pu":100,"b":[["100","0"]],"a":[["777","0"]]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":104,"u":106,"pu":103,"b":[["99","2.5"]],"a":[["101","0"]]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":107,"u":108,"pu":106,"b":[["98","3"]],"a":[]}}
+{"kind":"snapshot","payload":{"lastUpdateId":108,"bids":[["99","2.5"],["98","3"]],"asks":[["102","5"]]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":107,"u":108,"pu":106,"b":[["98","3"]],"a":[]}}
+{"kind":"diff","payload":{"e":"depthUpdate","s":"BTCUSDT","U":109,"u":110,"pu":108,"b":[["99.00000001","1"]],"a":[]}}

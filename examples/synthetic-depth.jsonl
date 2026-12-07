@@ -1,0 +1,5 @@
+{"kind":"header","schema":1,"market":"Binance USD-M BTCUSDT","source":"synthetic"}
+{"kind":"diff","payload":{"s":"BTCUSDT","e":"depthUpdate","U":99,"u":101,"pu":98,"b":[["100","1"]],"a":[]}}
+{"kind":"snapshot","payload":{"lastUpdateId":100,"bids":[["99","2"]],"asks":[["101","3"]]}}
+{"kind":"diff","payload":{"s":"BTCUSDT","e":"depthUpdate","U":102,"u":102,"pu":101,"b":[["100","0"]],"a":[]}}
+{"kind":"diff","payload":{"s":"BTCUSDT","e":"depthUpdate","U":103,"u":103,"pu":102,"b":[],"a":[["101","4"]]}}
