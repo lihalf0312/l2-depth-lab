@@ -43,32 +43,36 @@ These timings cover local processing and exclude network transit, queuing, and d
 | Replay of live recordings | 4/4 segments rebuilt successfully; two replays of each segment matched line for line |
 | Automated tests | CTest: 6/6 passed |
 
-Both fault scenarios used a local loopback and included a one-second reconnect wait. The results above come from an earlier build; the 72-hour live test below used the build with reconnect diagnostics.
+Both fault scenarios used a local loopback and included a one-second reconnect wait. The results above come from an earlier build; the seven-day live test below used the build with reconnect diagnostics.
 
 ### Mac mini M4 live market-data soak test (reconnect diagnostics build)
 
-The same capture worker ran for **72 hours with zero restarts**, from Dec 4, 2026 at 18:08:38 to Dec 7 at 18:08:38 (UTC+8). Capture continued after the checkpoint.
+The same capture worker ran for **7 days (168 hours) with zero restarts**, from Dec 4, 2026 at 18:08:38 to Dec 11 at 18:08:38 (UTC+8). Capture continued after the checkpoint.
 
-| Recovery metric | First 48 h | Additional 24 h | Full 72 h |
+| Recovery metric | First 72 h | Next 96 h | Full 7 days |
 | --- | ---: | ---: | ---: |
-| Completed recoveries | 941 | 237 | 1,178 |
-| Proactive rebuilds after snapshot coverage was exhausted | 936 | 226 | 1,162 |
-| Triggered by a WebSocket read timeout | 5 | 11 | 16 |
-| Longest recovery | 136.88 s | 162.52 s | 162.52 s |
+| Completed recoveries | 1,178 | 702 | 1,880 |
+| Proactive rebuilds after snapshot coverage was exhausted | 1,162 | 683 | 1,845 |
+| Triggered by a WebSocket read timeout | 16 | 14 | 30 |
+| End of connection (EOF) | 0 | 4 | 4 |
+| Sequence gap | 0 | 1 | 1 |
+| Longest recovery | 162.52 s | 82.01 s | 162.52 s |
 
 | Recovery distribution by window | Median | P95 | Intervals with failed retries | Share of recovery time in those intervals |
 | --- | ---: | ---: | ---: | ---: |
 | First 48 h | 2.30 s | 5.51 s | 54 / 941 | 45.6% |
-| Additional 24 h | 2.29 s | 42.80 s | 26 / 237 | 71.5% |
+| Day 3 | 2.29 s | 42.80 s | 26 / 237 | 71.5% |
+| Day 7 | 2.39 s | 6.69 s | 1 / 152 | 1.6% |
 
-**Longest recovery: 162.52 s.** A WebSocket read timeout was followed by two DNS resolution failures, one peer reset, and eight WebSocket connection timeouts before the book was rebuilt. In the additional 24 hours, the 211 recoveries without a recorded failed retry had a P95 of 3.56 s and a maximum of 7.91 s. The median stayed near 2.3 s while the tail grew. The retry share measures the entire recovery intervals containing a failure.
+**Longest recovery: 162.52 s.** A WebSocket read timeout was followed by two DNS resolution failures, one peer reset, and eight WebSocket connection timeouts before the book was rebuilt. Over seven days, 101 recoveries with failed retries accounted for 5.4% of recoveries and about 45% of total recovery time. The retry share measures the entire recovery intervals containing a failure.
 
-A recovery runs from book invalidation until the book is usable again. Untrusted states are excluded from trusted book output. Recovery logs were deduplicated and reconciled with the worker counters. No recovery was in progress at either cutoff.
+A recovery runs from book invalidation until the book is usable again. Untrusted states are excluded from trusted book output. The seven-day total was reconciled against the worker counter and recovery logs on either side of the cutoff. Percentiles are shown for the windows with complete statistics. No recovery was in progress at the seven-day cutoff.
 
 | Last saved snapshot before cutoff (UTC+8) | Depth updates received | Trusted book time |
 | --- | ---: | ---: |
 | Dec 6, 18:00:03.854 (48 h checkpoint) | 670,323 | 97.67% |
 | Dec 7, 18:00:04.189 (72 h checkpoint) | 1,005,843 | 97.71% |
+| Dec 11, 18:00:04.125 (7-day checkpoint) | 2,368,042 | 98.62% |
 
 The snapshot counts and trusted-time proportions are reported as recorded, without extrapolating them to the exact cutoffs.
 
