@@ -2,7 +2,33 @@
 
 [English](README.en.md)
 
-采集 Binance USDⓈ-M BTCUSDT 永续合约的公开 L2 行情。C++20 协程并发接收 WebSocket 增量和拉取 HTTPS 深度快照，按序号重建订单簿；采集与离线回放复用同一套状态机。
+这个项目用 C++20 采集 Binance USDⓈ-M BTCUSDT 永续合约的公开 L2 行情，按价格档位维护买卖量。每收到一条增量，程序都会检查从上次快照到现在的更新是否连续，再决定能否输出可信的买卖报价。
+
+采集器把快照、增量和重置事件逐行写入 JSONL。离线回放使用同一个[订单簿状态机](src/book.cpp)，可以重现当时的买卖档位，也可以故意漏掉一条消息，观察程序何时停止输出可信盘口。
+
+## 先试一次离线回放
+
+只需支持 C++20 的编译器、CMake 3.20+ 和 nlohmann/json 头文件。在仓库根目录运行以下命令。这里关闭了采集和测试，回放使用[仓库自带的合成行情](examples/synthetic-depth.jsonl)，无需连接交易所。
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEPTH_CAPTURE=OFF -DBUILD_TESTING=OFF
+cmake --build build --parallel
+./build/l2 replay examples/synthetic-depth.jsonl --dump
+./build/l2 replay examples/synthetic-depth.jsonl --drop-u 102 --dump
+```
+
+两次运行只差一条更新。看最后几行输出，就能看出序号校验起了什么作用。
+
+| 事件 | 正常回放 | 跳过更新 102 |
+| --- | --- | --- |
+| 快照到达，`lastUpdateId = 100` | 缓存的增量覆盖 99–101，盘口完成同步 | 同左 |
+| 更新 102 | 买价 100 的数量归零，删除该档，最优买价回到 99 | 这条消息被省略 |
+| 更新 103 | 卖价 101 的数量变为 4，`trusted` 为 `true` | 消息要求前序为 102，本地只到 101，返回 `gap`，`trusted` 为 `false` |
+| `--dump` 输出 | 最优买档为 99 × 2，最优卖档为 101 × 4 | `levels` 为 `null` |
+
+最后一条消息只更新卖盘。如果忽略断档，买价 100 就会错误地留在盘口里。
+
+## 采集器怎样维持同步
 
 ```mermaid
 flowchart LR
@@ -15,39 +41,45 @@ flowchart LR
     R --> S
 ```
 
-## 实现
+1. **并发接收行情**。Boost.Asio 在同一个事件循环中调度 WebSocket 读取和 HTTPS 快照请求。等待快照时先缓存增量，所有盘口修改按序执行。
+2. **衔接快照和增量**。快照每侧最多包含 1,000 档。程序用 `lastUpdateId` 找到覆盖该序号的增量，随后逐条核对当前消息的 `pu` 和上一条的 `u`。价格与数量用定点整数表示。
+3. **必要时重新同步**。序号不连续、缓存溢出，或最优报价移出快照已知的深度范围时，程序将盘口标为不可信。采集器重新请求快照，直到增量重新接上。
 
-- **异步 I/O。** Boost.Asio 在同一事件循环上调度 WebSocket 读取和 HTTPS 快照协程。快照请求未完成时先缓存增量；建连、读取和重试使用异步定时器。盘口更新串行执行。
-- **订单簿重建。** 价格和数量用定点整数表示。每次同步先取最多 1,000 档的快照，再用快照的 `lastUpdateId` 接上缓存增量。同步后校验 `pu` 与上一条更新的 `u`，数量为零则删除对应档位。遇到序号缺口、缓存溢出或盘口超出快照已知覆盖范围，撤销可信状态并重建。
-- **可复现回放。** 读取 JSONL 重放快照、增量与重置。使用 `--drop-u` 可主动省略一条更新，检查后续序号缺口是否会撤销可信状态。
+## 构建采集器并运行测试
 
-## 测试与性能
+完整构建还需要 Boost.Asio/Beast 和 OpenSSL。测试需要 Python 3 与 OpenSSL 命令行工具。请在 CMake 使用的 Python 环境中安装[测试依赖](requirements-test.txt)。下面使用单独的构建目录，避免沿用离线回放时关闭的选项。
 
-### 本地处理延迟（早期构建）
+```bash
+python3 -m pip install -r requirements-test.txt
+cmake -S . -B build-full -DCMAKE_BUILD_TYPE=Release
+cmake --build build-full --parallel
+ctest --test-dir build-full --output-on-failure
+```
 
-Mac mini M4，Release 构建，回放实采行情，共 **4,416 次增量更新**。分别测量 JSON 解析加盘口更新，以及只更新已解析的增量。
+公开源码在 Mac mini 上从零构建后通过了六项 CTest 测试，覆盖回放、断线重连、读取超时、HTTP 拒绝访问、独立整数参考实现对照，以及合成行情采集与回放的一致性。
 
-| 单条增量处理路径 | P50 | P95 | P99 |
-| --- | ---: | ---: | ---: |
-| JSON 解析 + 订单簿更新 | 112.08 µs | 247.04 µs | 266.63 µs |
-| 已解析增量 → 订单簿更新 | 37.04 µs | 81.96 µs | 90.79 µs |
+如果网络可以访问行情源，可用[采集器](src/capture.cpp)记录 30 秒，再回放刚刚写入的文件。采集器只创建新文件，重复运行时请换一个文件名。
 
-计时范围是本地处理，不含网络传输、排队或磁盘 I/O。
+```bash
+./build-full/l2-capture build-full/btcusdt.jsonl --seconds 30
+./build-full/l2 replay build-full/btcusdt.jsonl --dump
+```
 
-### 故障注入与回放一致性（早期构建）
+## Mac mini M4 连续运行七天，盘口有多久可用？
 
-| 验证项 | 结果 |
-| --- | --- |
-| 注入序号断档 | 5/5 次恢复；中位数 1.017 秒 |
-| 注入连接中断 | 5/5 次恢复；中位数 1.017 秒 |
-| 真实行情回放 | 4/4 段成功重建，同段两次回放输出逐条一致 |
-| 自动化测试 | CTest 6/6 通过 |
+同一采集进程从 2026-12-04 18:08:38 连续运行至 2026-12-11 18:08:38（北京时间），**满 7 天（168 小时），0 次重启**。截点后采集继续运行。 七天内完成了 **1,880 次恢复**，其中 1,845 次是快照覆盖不足触发的主动重建。进程始终在运行，但重建期间会暂停输出可信盘口。
 
-两类故障注入在本地回环环境中执行，计时均包含 1 秒重连等待。上面两组结果来自早期构建；下方七天实采使用带重连诊断的版本。
+| 截点前最近一次快照（北京时间） | 收到的深度增量 | 盘口可信时间占比 |
+| --- | ---: | ---: |
+| 12 月 6 日 18:00:03.854（48 小时检查点） | 670,323 条 | 97.67% |
+| 12 月 7 日 18:00:04.189（72 小时检查点） | 1,005,843 条 | 97.71% |
+| 12 月 11 日 18:00:04.125（7 天检查点） | 2,368,042 条 | 98.62% |
 
-### Mac mini M4 实时行情耐久测试（重连诊断版）
+上表采用各检查点前最近一次保存的快照。七天检查点前，盘口处于可信状态的时间占 **98.62%**。增量数和占比都没有外推到整点。
 
-同一采集进程从 2026-12-04 18:08:38 连续运行至 2026-12-11 18:08:38（北京时间），**满 7 天（168 小时），0 次重启**。到达统计截点后继续采集。
+### 恢复原因和耗时
+
+从盘口失去可信状态到重新可用，算作一次恢复。七天累计数由进程计数器与截点前后的日志交叉核对，截点时没有正在进行的恢复。耗时分位数只列出统计完整的窗口。
 
 | 恢复指标 | 首 72 小时 | 后 96 小时 | 累计 7 天 |
 | --- | ---: | ---: | ---: |
@@ -64,33 +96,31 @@ Mac mini M4，Release 构建，回放实采行情，共 **4,416 次增量更新*
 | 第 3 天 | 2.29 秒 | 42.80 秒 | 26 / 237 | 71.5% |
 | 第 7 天 | 2.39 秒 | 6.69 秒 | 1 / 152 | 1.6% |
 
-**最长一次恢复：162.52 秒。** WebSocket 读超时后，先后发生 2 次 DNS 解析失败、1 次连接被对端重置和 8 次 WebSocket 建连超时，随后成功重建盘口。七天内，101 次含失败重试的恢复占全部恢复次数的 5.4%，占总恢复耗时约 45%。表中的重试耗时占比按包含失败重试的整段恢复计算。
+七天里有 101 次恢复经历了失败重试，只占恢复次数的 5.4%，却占总恢复耗时的约 45%。这里把包含重试的整段恢复时间都计入。最长一次持续 162.52 秒，WebSocket 读取超时后又经历 2 次 DNS 解析失败、1 次对端重置和 8 次建连超时，盘口才重新可用。
 
-恢复耗时从盘口失去可信状态算起，直到重建后重新可用；期间暂停输出可信盘口。七天总数以进程累计计数和截点两侧的恢复日志交叉核对，分位数按表中有完整统计的窗口列出。七天截点无正在进行的恢复。
+## 本地处理延迟与故障测试
 
-| 截点前最近一次快照（北京时间） | 收到的深度增量 | 盘口可信时间占比 |
-| --- | ---: | ---: |
-| 12 月 6 日 18:00:03.854（48 小时检查点） | 670,323 条 | 97.67% |
-| 12 月 7 日 18:00:04.189（72 小时检查点） | 1,005,843 条 | 97.71% |
-| 12 月 11 日 18:00:04.125（7 天检查点） | 2,368,042 条 | 98.62% |
+### 本地处理延迟（早期构建）
 
-增量数与可信时间比例均取自快照，不外推到精确截点。
+Mac mini M4，Release 构建，回放实采行情，共 **4,416 次增量更新**。分别测量 JSON 解析加盘口更新，以及只更新已解析的增量。
 
-## 构建与回放
+| 单条增量处理路径 | P50 | P95 | P99 |
+| --- | ---: | ---: | ---: |
+| JSON 解析 + 订单簿更新 | 112.08 µs | 247.04 µs | 266.63 µs |
+| 已解析增量 → 订单簿更新 | 37.04 µs | 81.96 µs | 90.79 µs |
 
-依赖：C++20 编译器、CMake 3.20+、nlohmann/json、Boost.Asio/Beast、OpenSSL；测试需 Python 3 和 OpenSSL 命令行工具；用 CMake 选中的 Python 环境执行 `python3 -m pip install -r requirements-test.txt` 安装本地 WebSocket 测试依赖。
+计时范围是本地处理，不含网络传输、排队或磁盘 I/O。
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-./build/l2 replay examples/synthetic-depth.jsonl --dump
-./build/l2 replay examples/synthetic-depth.jsonl --drop-u 102 --dump
-```
+### 故障注入与回放一致性（早期构建）
 
-合成样例已用 Mac 上部署的回放程序验证：快照成功接上缓存更新，正常回放得到预期买卖档；丢掉更新 102 后，盘口被标记为不可信。
+| 验证项 | 结果 |
+| --- | --- |
+| 注入序号断档 | 5/5 次恢复，中位数 1.017 秒 |
+| 注入连接中断 | 5/5 次恢复，中位数 1.017 秒 |
+| 真实行情回放 | 4/4 段成功重建，同段两次回放输出逐条一致 |
+| 自动化测试 | CTest 6/6 通过 |
 
-公开源码在 Mac mini 上从零构建 Release，CTest 六项全部通过：回放、断线重连、读取超时、HTTP 拒绝访问、独立整数参考对照，以及合成数据的采集与回放一致性。
+两类故障注入都在本地回环环境中进行，计时包含 1 秒的重连等待。上述测试使用早期构建，七天实采使用增加了重连诊断的版本。
 
 ## 复现合成延迟基准
 
@@ -102,10 +132,10 @@ Mac mini M4、Apple Clang 21.0.0、Release 构建。合成快照每侧 1,000 档
 | 从预解析 JSON 更新盘口 | 0.292 µs | 0.334 µs | 0.334 µs |
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEPTH_BENCHMARK=ON
-cmake --build build --parallel
-python3 bench/make_sample.py > build/benchmark.jsonl
-./build/l2 replay build/benchmark.jsonl > build/benchmark-observed.jsonl
-./build/l2-bench build/benchmark.jsonl build/benchmark-observed.jsonl build/latency.csv
-python3 bench/summarize.py build/latency.csv
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DDEPTH_BENCHMARK=ON
+cmake --build build-bench --parallel
+python3 bench/make_sample.py > build-bench/benchmark.jsonl
+./build-bench/l2 replay build-bench/benchmark.jsonl > build-bench/benchmark-observed.jsonl
+./build-bench/l2-bench build-bench/benchmark.jsonl build-bench/benchmark-observed.jsonl build-bench/latency.csv
+python3 bench/summarize.py build-bench/latency.csv
 ```
